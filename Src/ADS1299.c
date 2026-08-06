@@ -112,7 +112,7 @@ void ADS1299_Init(void)
     ADS1299_REG[0x0C] = 0x60;
 
     ADS1299_REG[0x0D] = 0xFF; // FF : all p to RLD bias
-    ADS1299_REG[0x0E] = 0xFF; // 
+    ADS1299_REG[0x0E] = 0x00; // 0x00 
     ADS1299_REG[0x0F] = 0x00; //
     ADS1299_REG[0x10] = 0x00; //
     ADS1299_REG[0x11] = 0x00; // Lead-Off Current Direction

@@ -38,6 +38,7 @@
 #define BP_CMD_PAUSE          0x12 // Pause online streaming
 #define BP_CMD_RESUME         0x13 // Resume online streaming
 #define BP_CMD_STOP_IMP       0x14 // Stop impedance test
+#define BP_CMD_VOL_ADJUST     0x15 // adjust volume
 
 // Response Status
 #define BP_RESP_OK          0x00

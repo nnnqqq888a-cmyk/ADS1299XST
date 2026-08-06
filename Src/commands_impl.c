@@ -1025,10 +1025,6 @@ cmd_response_t cmd_stream_handler(char* args) {
        HAL_Delay(5); 
     } 
     
-    // 在开始采集前播放 7.wav (COLLECT_START)
-    // 由于现在处于主循环上下文中 (延迟执行)，
-    // 调用 Play_System_Audio 是安全的。
-    Play_System_Audio(7);
     
     if (g_write_sd_enabled) {
         // 打开用于记录的文件 (边流式传输边保存)
@@ -1073,6 +1069,11 @@ cmd_response_t cmd_stream_handler(char* args) {
     // 清除坏道历史记录
     // extern uint8_t stream_bad_ch_history; // 移除了重复声明
     stream_bad_ch_history = 0;
+		
+		    // 在开始采集前播放 7.wav (COLLECT_START)
+    // 由于现在处于主循环上下文中 (延迟执行)，
+    // 调用 Play_System_Audio 是安全的。
+    Play_System_Audio(7);
 
     sprintf(response.message, "OK: STREAM started. File:%s (Mask=0x%02X, Gain=%d, SPS=%d)", 
             filename, g_cfg_ch_mask, g_cfg_gain, g_cfg_sps);

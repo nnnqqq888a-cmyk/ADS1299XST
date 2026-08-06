@@ -42,6 +42,7 @@ char g_pending_filename[64] = {0};
 uint32_t g_pending_ota_size = 0;
 // Buffer for OTA CRC32
 uint32_t g_pending_ota_crc = 0;
+volatile uint8_t g_target_volume = 100; // 用于存储目标音量百分比 (0-100)
 
 // Helper to send binary response
 void Write_Log_To_SD(const char* log_str) {
@@ -165,6 +166,18 @@ void BP_Command_Callback(uint8_t type, uint16_t seq, uint32_t ts, uint8_t* paylo
                      BP_SendResponse(cmd_id, BP_RESP_OK, "Config Updated");
                  } else {
                      BP_SendResponse(cmd_id, BP_RESP_ERR, "Len Err");
+                 }
+                 break;
+
+            case BP_CMD_VOL_ADJUST:
+                 if (len >= 2) {
+                     extern volatile uint8_t g_target_volume;
+                     g_target_volume = payload[1];
+                     if (g_target_volume > 100) g_target_volume = 100;
+                     g_pending_binary_cmd = BP_CMD_VOL_ADJUST;
+                     BP_SendResponse(cmd_id, BP_RESP_OK, "Volume Adjust Pending");
+                 } else {
+                     BP_SendResponse(cmd_id, BP_RESP_ERR, "Missing Vol Param");
                  }
                  break;
 

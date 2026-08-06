@@ -241,7 +241,7 @@ void SD_Init_Process(void)
 void User_BSP_Init(void)
 {
     // 1. 电源控制初始化 (必须最先执行，防止断电)
-    Power_Control_Init();
+    // Power_Control_Init(); 
     
     // 2. 软件I2C初始化 (目前暂无挂载的传感器，保留接口)
     Soft_I2C_Init();
@@ -259,7 +259,13 @@ void User_BSP_Init(void)
   */
 void User_Device_Init(void)
 {
-    // 1. 初始化环形缓冲区 (接收ADS1299数据必备)
+    // 0. RGB LED 硬件引脚初始化
+    RGB_LED_Init();
+
+    // 1. BSP 板级基础初始化 (电源控制、软件I2C)
+    Power_Control_Init();
+
+    // 2. 初始化环形缓冲区 (接收ADS1299数据必备)
     circular_buffer_init(&ADS1299_circula_buffer, CIRCULAR_BUFFER_MAX_SIZE);
 
     // 2. 初始化 ADS1299 脑电模拟前端
@@ -408,6 +414,9 @@ int main(void)
 
   // 3. 应用层初始化 (注册CLI命令行与协议缓存)
   User_App_Init();
+//  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET); // 目标引脚1: PC1 (当前点亮)
+//  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_2, GPIO_PIN_RESET);   // 目标引脚2: PA2
+//  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);   // 目标引脚3: PA3
 
   // 4. 热启动任务恢复逻辑 (应对死机复位后的无缝恢复)
   if (BackupReg_Read(BKP_REG_MAGIC) == BKP_MAGIC_NUMBER) {
@@ -461,7 +470,7 @@ int main(void)
   /* 无限循环 */
   /* USER CODE BEGIN WHILE */
   
-  // 初始化默认状态：开机默认蓝灯中速闪烁
+  // 初始化默认状态：开机完成后显示蓝色常亮
   RGB_LED_SetSingle(LED_COLOR_BLUE, LED_MODE_SOLID_ON);
   
   while (1)
@@ -507,7 +516,12 @@ int main(void)
              extern uint8_t g_sd_usage_percent;
              status_payload[1] = g_sd_usage_percent; // SD卡已用空间百分比 (0-100) 从全局变量读取
              status_payload[2] = 1; // SD卡 状态正常
-             uint16_t bat_mv = 415; // 4.15V (模拟值，应当替换为真实的ADC读取值)
+             
+             extern float batt_raw_vol;
+             extern void Update_Battery_Voltage(void);
+             Update_Battery_Voltage(); // 确保获取到最新的电量
+             uint16_t bat_mv = (uint16_t)(batt_raw_vol * 100.0f); // 转换为10mV单位，例如 4.15V -> 415
+             
              status_payload[3] = bat_mv & 0xFF;
              status_payload[4] = (bat_mv >> 8) & 0xFF;
              
@@ -559,10 +573,16 @@ int main(void)
              status_payload[5] = dev_state;
              memcpy(&status_payload[6], &g_task_id, 4);
              
+             // 增加 PA9 PA10 状态读取
+             uint8_t pb_status = 0;
+             if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_9) == GPIO_PIN_SET) pb_status |= 0x01; // Bit 0: PA9
+             if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_10) == GPIO_PIN_SET) pb_status |= 0x02; // Bit 1: PA10
+             status_payload[10] = pb_status;
+             
              const char* ver = g_device_version;
              const char* sn = g_device_sn;
              
-             int offset = 10;
+             int offset = 11;
              strcpy((char*)&status_payload[offset], ver);
              offset += strlen(ver) + 1; // 包含 null 终止符作为分隔
              
@@ -661,6 +681,17 @@ int main(void)
                  WM8978_SPKvol_Set(0);   // 静音喇叭
                  WM8978_HPvol_Set(63, 63); // 取消耳机静音
              }
+        }
+        else if (cmd == BP_CMD_VOL_ADJUST) {
+             extern volatile uint8_t g_target_volume;
+             // 将 0-100 映射到 0-63 (WM8978的音量范围)
+             uint8_t hw_vol = (uint8_t)((g_target_volume * 63) / 100);
+             
+             // 这里我们同时调整喇叭和耳机音量
+             extern void WM8978_SPKvol_Set(uint8_t volx);
+             extern void WM8978_HPvol_Set(uint8_t voll, uint8_t volr);
+             WM8978_SPKvol_Set(hw_vol);
+             WM8978_HPvol_Set(hw_vol, hw_vol);
         }
         else if (cmd == BP_CMD_LIST_FILES) {
              // 列出文件
@@ -1240,7 +1271,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, G_CS_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, POWER_CTRL_Pin|GPIO_PIN_10, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, POWER_CTRL_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10|GPIO_PIN_11, GPIO_PIN_RESET);
@@ -1255,7 +1286,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /*Configure GPIO pins : POWER_CTRL_Pin */
-  GPIO_InitStruct.Pin = POWER_CTRL_Pin|GPIO_PIN_10;
+  GPIO_InitStruct.Pin = POWER_CTRL_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -1286,6 +1317,12 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL; // 根据外部电路可改为 GPIO_PULLUP/DOWN
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /* Configure PA9 and PA10 as Input for Charge Chip Status */
+  GPIO_InitStruct.Pin = GPIO_PIN_9 | GPIO_PIN_10;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI0_IRQn, 2, 0);
@@ -1338,17 +1375,20 @@ static void MX_IWDG_Init(void) {
 }
 
 void Power_Control_Init(void) {
+    // 立即点亮三色灯 (合成为白色) 作为开机反馈
+    // 根据推导：PC1=蓝, PA2=红, PA3=绿
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET); 
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_2, GPIO_PIN_RESET); 
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET); 
+
     // Hot-Start Check: If Magic Number exists in Backup Register, latch power immediately
     if (BackupReg_Read(BKP_REG_MAGIC) == BKP_MAGIC_NUMBER) {
         HAL_GPIO_WritePin(POWER_CTRL_GPIO_Port, POWER_CTRL_Pin, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(LED_1_GPIO_Port, LED_1_Pin, GPIO_PIN_RESET);
         USB_Print("[PWR] Hot Start Detected. Power Latch Restored.\r\n");
         return;
     }
 
     // Normal Start: Check Power Key (PA1) - Active Low
-    // Note: PA1 is configured as INPUT in MX_GPIO_Init
-    
     if (HAL_GPIO_ReadPin(POWER_KEY_GPIO_Port, POWER_KEY_Pin) == GPIO_PIN_RESET) {
         HAL_Delay(20); // 20ms debounce
         if (HAL_GPIO_ReadPin(POWER_KEY_GPIO_Port, POWER_KEY_Pin) == GPIO_PIN_RESET) {
@@ -1357,7 +1397,6 @@ void Power_Control_Init(void) {
                 if (HAL_GetTick() - press_start >= 2000) {
                     // Confirm press for 2 seconds -> Power ON
                     HAL_GPIO_WritePin(POWER_CTRL_GPIO_Port, POWER_CTRL_Pin, GPIO_PIN_SET); // Latch Power (PA4 High)
-                    HAL_GPIO_WritePin(LED_1_GPIO_Port, LED_1_Pin, GPIO_PIN_RESET); // LED On (Active Low) -> Moved to main loop for blinking
                     
                     // Mark as "Powered On" in Backup Register to allow Hot-Start recovery
                     BackupReg_Write(BKP_REG_MAGIC, BKP_MAGIC_NUMBER);
@@ -1366,8 +1405,6 @@ void Power_Control_Init(void) {
             }
         }
     }
-    // If not pressed for 2 seconds, do not latch power.
-    // Power will cut off when button is released.
 }
 
 void Check_Power_Off(void) {
@@ -1383,9 +1420,31 @@ void Check_Power_Off(void) {
             while (HAL_GPIO_ReadPin(POWER_KEY_GPIO_Port, POWER_KEY_Pin) == GPIO_PIN_RESET) {
                 // 在这里需要继续调用 RGB_LED_Process，否则 while 循环会阻塞灯的翻转
                 RGB_LED_Process();
+                IWDG->KR = 0xAAAA; // 必须喂狗，防止长按期间复位
+                
+                // 解决关机检测期间音频卡顿杂音问题
+                extern void Wav_Process(void);
+                Wav_Process();
                 
                 if (HAL_GetTick() - press_start >= 2000) {
                     // Confirm press for 2 seconds -> Power OFF
+                    
+                    // 强制停止当前正在运行的任务 (脑电采集/阻抗测试等)
+                    if (app_state != APP_IDLE) {
+                        ADS1299_Stop();
+                    }
+                    
+                    // 显式关闭 SD 卡文件，防止数据损坏
+                    f_close(&SDFile);
+                    
+                    // 同步状态机与备份寄存器
+                    app_state = APP_IDLE;
+                    extern volatile uint8_t g_task_state;
+                    g_task_state = 0;
+                    
+                    BackupReg_Write(BKP_REG_MAGIC, 0);
+                    BackupReg_Write(BKP_REG_TASK_STATE, 0);
+                    BackupReg_Write(BKP_REG_TASK_ID, 0);
                     
                     // Play 14.wav (DEVICE_SHUTDOWN) before power off
                     Play_System_Audio(14);
@@ -1395,12 +1454,10 @@ void Check_Power_Off(void) {
                     extern void Wav_Process(void);
                     while(is_playing) {
                         Wav_Process();
+                        IWDG->KR = 0xAAAA; // 播放期间也要喂狗
                     }
                     
                     HAL_GPIO_WritePin(LED_1_GPIO_Port, LED_1_Pin, GPIO_PIN_SET); // LED Off
-                    
-                    // Clear Magic Number before manual power off
-                    BackupReg_Write(BKP_REG_MAGIC, 0);
                     
                     HAL_GPIO_WritePin(POWER_CTRL_GPIO_Port, POWER_CTRL_Pin, GPIO_PIN_RESET); // Unlatch Power (PA4 Low)
                     
